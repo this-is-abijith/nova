@@ -5,6 +5,7 @@ import os
 import re
 import sys
 import json
+import time
 from datetime import datetime
 
 from groq import Groq, BadRequestError
@@ -12,6 +13,46 @@ from groq import Groq, BadRequestError
 import config
 import memory
 from tools import TOOLS_SCHEMA, TOOL_FUNCTIONS
+
+
+class C:
+    CYAN = "\033[96m"
+    MAGENTA = "\033[95m"
+    GREEN = "\033[92m"
+    YELLOW = "\033[93m"
+    DIM = "\033[2m"
+    BOLD = "\033[1m"
+    RESET = "\033[0m"
+
+
+def boot_animation():
+    steps = [
+        "Waking up neural core",
+        "Loading memory banks",
+        "Syncing with Groq",
+        f"{config.NAME} ready",
+    ]
+    for step in steps:
+        sys.stdout.write(f"{C.MAGENTA}[ {C.RESET}")
+        for _ in range(18):
+            sys.stdout.write("█")
+            sys.stdout.flush()
+            time.sleep(0.015)
+        sys.stdout.write(f"{C.MAGENTA} ]{C.RESET} {step}\n")
+    print()
+
+
+def print_banner():
+    boot_animation()
+    print(f"""{C.CYAN}{C.BOLD}
+ ███╗   ██╗ ██████╗ ██╗   ██╗ █████╗
+ ████╗  ██║██╔═══██╗██║   ██║██╔══██╗
+ ██╔██╗ ██║██║   ██║██║   ██║███████║
+ ██║╚██╗██║██║   ██║╚██╗ ██╔╝██╔══██║
+ ██║ ╚████║╚██████╔╝ ╚████╔╝ ██║  ██║
+ ╚═╝  ╚═══╝ ╚═════╝   ╚═══╝  ╚═╝  ╚═╝
+{C.RESET}{C.DIM}      terminal AI companion — v1.0{C.RESET}
+""")
 
 
 def clean_reply(text):
@@ -75,7 +116,7 @@ def chat(client, history, allow_tools=True):
         return response.choices[0].message
     except BadRequestError as e:
         if allow_tools and "tool_use_failed" in str(e):
-            print("(tool call glitched, retrying without tools...)")
+            print(f"{C.DIM}(tool call glitched, retrying without tools...){C.RESET}")
             guarded_history = history + [{
                 "role": "system",
                 "content": (
@@ -186,7 +227,8 @@ def main():
     system_prompt = SYSTEM_PROMPT_TEMPLATE.format(name=config.NAME, memory_block=build_memory_block())
     history = [{"role": "system", "content": system_prompt}]
 
-    greeting = f"{config.NAME} online. {build_greeting()}"
+    print_banner()
+    greeting = f"{C.GREEN}{config.NAME} online.{C.RESET} {build_greeting()}"
     print(greeting)
     if voice_enabled:
         speak(greeting)
@@ -194,7 +236,7 @@ def main():
     try:
         while True:
             try:
-                user_input = input("\nYou: ").strip()
+                user_input = input(f"\n{C.YELLOW}You:{C.RESET} ").strip()
             except (EOFError, KeyboardInterrupt):
                 print()
                 break
@@ -233,7 +275,7 @@ def main():
             memory.log_episode("assistant", reply)
             history.append({"role": "assistant", "content": reply})
 
-            print(f"{config.NAME}: {reply}")
+            print(f"{C.GREEN}{config.NAME}:{C.RESET} {reply}")
             if voice_enabled:
                 speak(reply)
     finally:
