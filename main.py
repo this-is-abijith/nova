@@ -87,9 +87,19 @@ def build_memory_block():
 def build_greeting():
     now = datetime.now()
     parts = [f"{now.strftime('%A, %B %d')}."]
-    habits = memory.get_habits_for_now()
-    if habits:
-        parts.append(habits[0].replace("You often", "You usually") + " - want me to handle that?")
+
+    routine = memory.get_routine_for_now()
+    if routine and routine["occurrences"] >= config.MIN_HABIT_OCCURRENCES:
+        seq = " -> ".join(routine["sequence"])
+        parts.append(f"You usually run [{seq}] around this time - want me to kick that off?")
+    else:
+        habits = memory.get_habits_for_now()
+        if habits:
+            parts.append(habits[0].replace("You often", "You usually") + " - want me to handle that?")
+
+    for nudge in memory.pop_pending_nudges():
+        parts.append(nudge)
+
     return " ".join(parts)
 
 
@@ -186,10 +196,21 @@ def print_memory():
             print(f"  {h['description']} (seen {h['occurrences']}x)")
     else:
         print("  (none detected yet - needs more usage history)")
+    routine = memory.get_routine_for_now()
+    print(f"\nRoutine for right now:")
+    if routine:
+        print(f"  {' -> '.join(routine['sequence'])} (seen {routine['occurrences']}x)")
+    else:
+        print("  (none detected for this time slot yet)")
 
 
 def main():
     memory.init_db()
+
+    if "--daemon" in sys.argv:
+        import daemon
+        daemon.run_daemon()
+        return
 
     if "--memory" in sys.argv:
         print_memory()
@@ -223,6 +244,7 @@ def main():
 
     client = Groq(api_key=api_key)
     memory.detect_habits(min_occurrences=config.MIN_HABIT_OCCURRENCES)
+    memory.detect_routines(min_occurrences=config.MIN_HABIT_OCCURRENCES)
 
     system_prompt = SYSTEM_PROMPT_TEMPLATE.format(name=config.NAME, memory_block=build_memory_block())
     history = [{"role": "system", "content": system_prompt}]

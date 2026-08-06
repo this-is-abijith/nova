@@ -54,6 +54,30 @@ def init_db():
             occurrences INTEGER,
             last_seen TEXT
         );
+
+        CREATE TABLE IF NOT EXISTS routines (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sequence TEXT,
+            weekday INTEGER,
+            hour_bucket INTEGER,
+            occurrences INTEGER,
+            last_seen TEXT,
+            UNIQUE(sequence, weekday, hour_bucket)
+        );
+
+        CREATE TABLE IF NOT EXISTS events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            timestamp TEXT,
+            kind TEXT,
+            payload TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS pending_nudges (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            message TEXT,
+            created_at TEXT,
+            delivered INTEGER DEFAULT 0
+        );
         """
     )
     conn.commit()
@@ -181,7 +205,122 @@ def get_all_habits():
 def reset_all():
     conn = _connect()
     conn.executescript(
-        "DELETE FROM facts; DELETE FROM episodes; DELETE FROM tool_log; DELETE FROM habits;"
+        """DELETE FROM facts; DELETE FROM episodes; DELETE FROM tool_log;
+        DELETE FROM habits; DELETE FROM routines; DELETE FROM events; DELETE FROM pending_nudges;"""
     )
     conn.commit()
     conn.close()
+
+
+# --- Routine (sequence) detection - predictive, not just single-event frequency ---
+
+def detect_routines(min_occurrences: int = 3, session_gap_minutes: int = 10):
+    """Group tool_log entries into sessions (gaps < session_gap_minutes break a session),
+    then find ordered tool sequences that repeat often at the same weekday/time window."""
+    import json as _json
+
+    conn = _connect()
+    rows = conn.execute(
+        "SELECT tool_name, timestamp, weekday, hour FROM tool_log ORDER BY timestamp"
+    ).fetchall()
+    conn.close()
+
+    sessions, current, last_ts = [], [], None
+    for r in rows:
+        ts = datetime.fromisoformat(r["timestamp"])
+        if last_ts and (ts - last_ts).total_seconds() > session_gap_minutes * 60:
+            if len(current) >= 2:
+                sessions.append(current)
+            current = []
+        current.append(r)
+        last_ts = ts
+    if len(current) >= 2:
+        sessions.append(current)
+
+    seq_counter = Counter()
+    for sess in sessions:
+        seq = tuple(r["tool_name"] for r in sess)
+        bucket = (sess[0]["hour"] // 3) * 3
+        seq_counter[(seq, sess[0]["weekday"], bucket)] += 1
+
+    conn = _connect()
+    now = datetime.now().isoformat()
+    for (seq, weekday, bucket), count in seq_counter.items():
+        if count >= min_occurrences and len(seq) >= 2:
+            conn.execute(
+                """
+                INSERT INTO routines (sequence, weekday, hour_bucket, occurrences, last_seen)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(sequence, weekday, hour_bucket) DO UPDATE SET
+                    occurrences=excluded.occurrences, last_seen=excluded.last_seen
+                """,
+                (_json.dumps(seq), weekday, bucket, count, now),
+            )
+    conn.commit()
+    conn.close()
+
+
+def get_routine_for_now():
+    """Return the strongest matching routine sequence for right now, if any."""
+    import json as _json
+
+    now = datetime.now()
+    bucket = (now.hour // 3) * 3
+    conn = _connect()
+    row = conn.execute(
+        """SELECT sequence, occurrences FROM routines
+           WHERE weekday = ? AND hour_bucket = ?
+           ORDER BY occurrences DESC LIMIT 1""",
+        (now.weekday(), bucket),
+    ).fetchone()
+    conn.close()
+    if not row:
+        return None
+    return {"sequence": _json.loads(row["sequence"]), "occurrences": row["occurrences"]}
+
+
+# --- Ambient events + nudges (used by daemon.py) ---
+
+def log_event(kind: str, payload: dict):
+    import json as _json
+
+    conn = _connect()
+    conn.execute(
+        "INSERT INTO events (timestamp, kind, payload) VALUES (?, ?, ?)",
+        (datetime.now().isoformat(), kind, _json.dumps(payload)),
+    )
+    conn.commit()
+    conn.close()
+
+
+def last_event_time(kind: str):
+    conn = _connect()
+    row = conn.execute(
+        "SELECT timestamp FROM events WHERE kind=? ORDER BY timestamp DESC LIMIT 1", (kind,)
+    ).fetchone()
+    conn.close()
+    return datetime.fromisoformat(row["timestamp"]) if row else None
+
+
+def queue_nudge(message: str):
+    conn = _connect()
+    conn.execute(
+        "INSERT INTO pending_nudges (message, created_at) VALUES (?, ?)",
+        (message, datetime.now().isoformat()),
+    )
+    conn.commit()
+    conn.close()
+
+
+def pop_pending_nudges():
+    """Return undelivered nudges and mark them delivered (called once, at chat startup)."""
+    conn = _connect()
+    rows = conn.execute(
+        "SELECT id, message FROM pending_nudges WHERE delivered = 0 ORDER BY created_at"
+    ).fetchall()
+    if rows:
+        ids = [r["id"] for r in rows]
+        conn.executemany("UPDATE pending_nudges SET delivered = 1 WHERE id = ?", [(i,) for i in ids])
+        conn.commit()
+    conn.close()
+    return [r["message"] for r in rows]
