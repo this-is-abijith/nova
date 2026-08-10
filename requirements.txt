@@ -1,3 +1,5 @@
 groq
 edge-tts
 psutil
+SpeechRecognition
+PyAudio

@@ -6,7 +6,9 @@ and real tool-calling (system info, file ops, web search) — powered by Groq.
 Unlike a stateless chatbot, Nova remembers facts about you across sessions and
 notices usage patterns (e.g. "you usually check the weather on Tuesday
 afternoons") using a local SQLite database. No data leaves your machine except
-API calls to Groq (for the LLM) and Tavily (for web search).
+API calls to Groq (for the LLM) and Tavily (for web search). When voice mode
+is enabled, spoken commands are also sent to Google's speech-recognition
+service for transcription.
 
 ## Features
 
@@ -19,7 +21,8 @@ API calls to Groq (for the LLM) and Tavily (for web search).
   (low battery, crash loops) and speaks up on its own (see below)
 - **Tool calling** — the model decides when to check the date, disk space,
   memory usage, kill a process, create a folder, open VS Code, or search the web
-- **Voice output** — optional text-to-speech replies (`--voice` flag)
+- **Hands-free voice mode** — speak commands through your microphone and hear
+  every reply aloud (`--voice` flag; new)
 - **CLI introspection** — inspect or wipe what Nova remembers at any time
 
 ## Requirements
@@ -41,6 +44,14 @@ source venv/bin/activate
 pip install -r requirements.txt
 ```
 
+For microphone input on Debian/Ubuntu, install PortAudio first, then reinstall
+the Python requirements:
+
+```bash
+sudo apt install portaudio19-dev python3-pyaudio
+pip install -r requirements.txt
+```
+
 Set your API keys (add to `~/.bashrc` to persist across terminal sessions):
 
 ```bash
@@ -55,7 +66,7 @@ See `.env.example` for the full list of expected keys.
 
 ```bash
 python3 main.py                # text mode
-python3 main.py --voice        # spoken replies
+python3 main.py --voice        # hands-free microphone input + spoken replies
 python3 main.py --memory       # view everything Nova remembers, incl. routines
 python3 main.py --forget <key> # delete one remembered fact
 python3 main.py --reset        # wipe all memory (asks for confirmation)
@@ -78,16 +89,30 @@ sudo mv nova /usr/local/bin/nova
 
 Then just type `nova` from any terminal.
 
+### Voice mode
+
+Run `python3 main.py --voice` and speak naturally after Nova says it is ready.
+Each phrase is transcribed, then follows the same tool-calling flow as a typed
+message: for example, “what is using my memory?” or “create a folder called
+notes.” Nova speaks the resulting reply. Say **“exit”** or **“quit”**, or press
+`Ctrl+C`, to end the session.
+
+Voice input needs a working default microphone and internet access for
+transcription. It uses Google's public speech-recognition service; the spoken
+audio is not stored in Nova's local SQLite database, although its transcript is
+handled like any other chat message and is logged locally.
+
 ## Project structure
 
 ```
 main.py       # conversation loop, tool-calling orchestration, retry/safety logic
 tools.py      # tool implementations (system, filesystem, web search, memory)
 memory.py     # SQLite persistence layer (facts, episodes, habits, routines)
+voice.py      # microphone capture and speech-to-text transcription
 sensors.py    # polls battery / CPU / crash-loop state, used by the daemon
 triggers.py   # cooldown logic + message templates for ambient nudges
 daemon.py     # the ambient background loop
-tts.py        # text-to-speech output
+tts.py        # text-to-speech replies used by voice mode
 config.py     # model choice, name, tunables — edit this to customize
 ```
 
@@ -182,7 +207,8 @@ it's all pure Python + API calls.
 ## Known limitations
 
 - Requires an internet connection (Groq + Tavily are both hosted APIs)
-- No voice **input** yet — text and `--voice` (output only) for now
+- Voice transcription requires a working microphone, PortAudio/PyAudio, and an
+  internet connection to Google's speech-recognition service
 - Tool-calling reliability depends on the underlying model; `openai/gpt-oss-120b`
   on Groq has proven solid in testing
 

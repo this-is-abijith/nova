@@ -241,6 +241,8 @@ def main():
     voice_enabled = "--voice" in sys.argv
     if voice_enabled:
         from tts import speak
+        from voice import VoiceInput
+        voice_input = VoiceInput()
 
     client = Groq(api_key=api_key)
     memory.detect_habits(min_occurrences=config.MIN_HABIT_OCCURRENCES)
@@ -255,10 +257,18 @@ def main():
     if voice_enabled:
         speak(greeting)
 
+    if voice_enabled:
+        print(f"{C.DIM}Voice mode is on. Speak a request; say 'exit' or 'quit' to stop.{C.RESET}")
+
     try:
         while True:
             try:
-                user_input = input(f"\n{C.YELLOW}You:{C.RESET} ").strip()
+                if voice_enabled:
+                    user_input = voice_input.listen()
+                    if not user_input:
+                        continue
+                else:
+                    user_input = input(f"\n{C.YELLOW}You:{C.RESET} ").strip()
             except (EOFError, KeyboardInterrupt):
                 print()
                 break
